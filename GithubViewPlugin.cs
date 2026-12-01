@@ -15,7 +15,7 @@ namespace ShiroBot.Plugin.GithubView;
 
 [BotPlugin(id: "GithubView",
     Name = "Github 预览插件",
-    Version = "1.3.0",
+    Version = "1.3.1",
     Author = "greepar",
     Category = PluginCategory.Render,
     Description = "识别 GitHub 仓库、Issue 与 Pull Request 链接并渲染信息卡片，回复仓库卡片可查看完整 README。",
@@ -116,6 +116,16 @@ public sealed class GithubViewPlugin : PluginBase<GithubViewConfig>
 
     private async Task<RenderedCard> RenderCardAsync(GitHubLink link, int commentCount, CancellationToken ct)
     {
+        // 链接带 #readme 或后面跟着 readme：跳过仓库卡片，直接渲染 README。
+        if (link is { Kind: GitHubLinkKind.Repository, Readme: true } && Settings.EnableReadmeReply)
+        {
+            var readme = await _github.GetReadmeOrDefaultAsync(link.Owner, link.Repository, ct).ConfigureAwait(false)
+                         ?? throw new GitHubApiException($"{link.Owner}/{link.Repository} 没有 README。");
+            var ownerAvatar = await _github.GetOwnerAvatarOrDefaultAsync(link.Owner, ct).ConfigureAwait(false);
+            var readmeCard = await _github.GetReadmeCardAsync(link.Owner, link.Repository, readme, ownerAvatar, ct).ConfigureAwait(false);
+            return new RenderedCard(await RenderAsync<ReadmeCard>(readmeCard), "readme", $"{link.Owner}/{link.Repository} README", null);
+        }
+
         if (link.Kind == GitHubLinkKind.Repository)
         {
             var readmeTask = Settings.EnableReadmeReply
@@ -325,7 +335,7 @@ public sealed class GithubViewConfig
         Label = "展示评论数", Min = 0, Max = 10, Group = "cards", GroupLabel = "卡片类型", GroupOrder = 20, Order = 40)]
     public int CommentCount { get; set; } = 3;
 
-    [ConfigField("仓库卡片显示“回复 readme”提示，回复后渲染完整 README。",
+    [ConfigField("仓库卡片显示“回复 readme”提示，回复后渲染完整 README；链接带 #readme 或后面跟着 readme 时直接渲染 README。",
         Label = "README 回复", Group = "readme", GroupLabel = "README", GroupOrder = 30, Order = 10)]
     public bool EnableReadmeReply { get; set; } = true;
 

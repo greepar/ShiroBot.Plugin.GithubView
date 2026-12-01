@@ -335,6 +335,102 @@ internal sealed class GitHubClient
         }
     }
 
+    /// <summary>
+    /// README 卡片底部的 Contributors / Languages：贡献者总数、前几位贡献者（带头像）和语言占比。
+    /// 三个请求并行；任何一项失败都只是不显示那一项。
+    /// </summary>
+    private async Task<RepositoryInsights> GetRepositoryInsightsAsync(string owner, string repository, CancellationToken ct)
+    {
+        var countTask = GetContributorCountOrDefaultAsync(owner, repository, ct);
+        var topTask = GetTopContributorsOrDefaultAsync(owner, repository, ct);
+        var languagesTask = GetLanguageLegendOrDefaultAsync(owner, repository, ct);
+        var count = await countTask.ConfigureAwait(false);
+        return new RepositoryInsights
+        {
+            ContributorCount = count > 0 ? FormatCount(count) : string.Empty,
+            Contributors = await topTask.ConfigureAwait(false),
+            Languages = await languagesTask.ConfigureAwait(false)
+        };
+    }
+
+    private const int TopContributorCount = 6;
+
+    /// <summary>贡献最多的前几位（不含匿名贡献者），带头像；失败或仓库过大时返回空列表。</summary>
+    private async Task<IReadOnlyList<ContributorItem>> GetTopContributorsOrDefaultAsync(string owner, string repository, CancellationToken ct)
+    {
+        try
+        {
+            using var document = await GetJsonAsync($"repos/{owner}/{repository}/contributors?per_page={TopContributorCount}", ct)
+                .ConfigureAwait(false);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var people = document.RootElement.EnumerateArray()
+                .Select(item => (Login: GetString(item, "login"), Avatar: GetString(item, "avatar_url")))
+                .Where(item => !string.IsNullOrWhiteSpace(item.Login))
+                .Take(TopContributorCount)
+                .ToArray();
+            var avatars = await Task.WhenAll(people.Select(person =>
+                GetAvatarBytesAsync(WithAvatarSize(person.Avatar, 64), ct))).ConfigureAwait(false);
+            return people.Select((person, i) => new ContributorItem { Login = person.Login!, AvatarBytes = avatars[i] }).ToArray();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// 语言占比，和 GitHub 侧栏一样按全部语言计算；超过 5 种时前 4 种单列，其余合并成 Other。
+    /// 仓库卡片的比例条另有算法，不受影响。
+    /// </summary>
+    private async Task<IReadOnlyList<LanguageLegendItem>> GetLanguageLegendOrDefaultAsync(string owner, string repository, CancellationToken ct)
+    {
+        try
+        {
+            using var document = await GetJsonAsync($"repos/{owner}/{repository}/languages", ct).ConfigureAwait(false);
+            var all = document.RootElement.EnumerateObject()
+                .Select(property => (property.Name, Bytes: property.Value.TryGetInt64(out var value) ? value : 0))
+                .Where(language => language.Bytes > 0)
+                .OrderByDescending(language => language.Bytes)
+                .ToArray();
+            var total = all.Sum(language => (double)language.Bytes);
+            if (total <= 0)
+            {
+                return [];
+            }
+
+            List<(string Name, long Bytes, Color Color)> shown = all.Length <= 5
+                ? all.Select(language => (language.Name, language.Bytes, Color: GetLanguageColor(language.Name))).ToList()
+                : all.Take(4).Select(language => (language.Name, language.Bytes, Color: GetLanguageColor(language.Name)))
+                    .Append(("Other", all.Skip(4).Sum(language => language.Bytes), OtherLanguageColor)).ToList();
+            return shown.Select(language => new LanguageLegendItem
+            {
+                Name = language.Name,
+                Percent = FormatPercent(language.Bytes * 100d / total),
+                Weight = language.Bytes,
+                Color = language.Color
+            }).ToArray();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>GitHub 语言条里 “Other” 的颜色。</summary>
+    private static readonly Color OtherLanguageColor = Color.Parse("#8C959F");
+
+    /// <summary>89.7%、10.3%；不到 0.1% 的显示 &lt;0.1%（与 GitHub 一致）。</summary>
+    private static string FormatPercent(double percent) =>
+        percent < 0.05 ? "<0.1%" : percent.ToString("0.0", CultureInfo.InvariantCulture) + "%";
+
+    /// <summary>仓库所有者的头像（README 卡片左上角）；取不到时返回 null。</summary>
+    public Task<byte[]?> GetOwnerAvatarOrDefaultAsync(string owner, CancellationToken ct = default) =>
+        GetAvatarBytesAsync($"https://github.com/{Uri.EscapeDataString(owner)}.png?size=192", ct);
+
     public async Task<ReadmeCardViewModel> GetReadmeCardAsync(
         string owner,
         string repository,
@@ -344,7 +440,9 @@ internal sealed class GitHubClient
     {
         var (markdown, truncated) = MarkdownSupport.Truncate(readme.Markdown, ReadmeMaxChars);
         var imageUrls = MarkdownSupport.CollectImageUrls(markdown, readme.BaseUrl, readme.RootUrl, ReadmeMaxImages);
+        var insightsTask = GetRepositoryInsightsAsync(owner, repository, ct);
         var images = await DownloadImagesAsync(imageUrls, ct).ConfigureAwait(false);
+        var insights = await insightsTask.ConfigureAwait(false);
 
         return new ReadmeCardViewModel
         {
@@ -353,6 +451,7 @@ internal sealed class GitHubClient
             FileName = readme.FileName,
             Branch = readme.Branch ?? "HEAD",
             AvatarBytes = ownerAvatar,
+            Insights = insights,
             Content = new MarkdownContent
             {
                 Markdown = markdown,
@@ -609,14 +708,14 @@ internal sealed class GitHubClient
         }
     }
 
-    private static string? WithAvatarSize(string? avatarUrl)
+    private static string? WithAvatarSize(string? avatarUrl, int size = 192)
     {
         if (string.IsNullOrWhiteSpace(avatarUrl))
         {
             return avatarUrl;
         }
 
-        return avatarUrl + (avatarUrl.Contains('?') ? "&s=192" : "?s=192");
+        return avatarUrl + (avatarUrl.Contains('?') ? "&s=" : "?s=") + size.ToString(CultureInfo.InvariantCulture);
     }
 
     private static HttpClient CreateHttpClient()

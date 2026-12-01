@@ -10,9 +10,17 @@ internal enum GitHubLinkKind
     PullRequest
 }
 
-/// <summary>消息中识别出的 GitHub 链接：仓库根地址、Issue 或 Pull Request。</summary>
-internal sealed record GitHubLink(GitHubLinkKind Kind, string Owner, string Repository, int Number = 0)
+/// <summary>
+/// 消息中识别出的 GitHub 链接：仓库根地址、Issue 或 Pull Request。
+/// <paramref name="Readme"/> 为 true 表示要直接看仓库的 README（链接带 #readme、指向根目录 README 文件，或后面跟着 readme）。
+/// </summary>
+internal sealed record GitHubLink(GitHubLinkKind Kind, string Owner, string Repository, int Number = 0, bool Readme = false)
 {
+    /// <summary>链接之外单独的 readme / readme.md（不区分大小写；readme-tools 这种词不算）。</summary>
+    private static readonly Regex ReadmeWord = new(
+        @"(?<![A-Za-z0-9_-])readme(?:\.md)?(?![A-Za-z0-9_-])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
     // 只在 github.com 链接上做候选提取，再按路径段严格校验。
     private static readonly Regex CandidatePattern = new(
         @"(?:https?://)?(?:www\.)?github\.com/[^\s<>""'`，。、；：！？）】》」』]+",
@@ -61,6 +69,13 @@ internal sealed record GitHubLink(GitHubLinkKind Kind, string Owner, string Repo
 
             if (TryParse(match.Value, out link))
             {
+                // 仓库链接后面（或前面）单独写了 readme：直接看 README。
+                if (link is { Kind: GitHubLinkKind.Repository, Readme: false }
+                    && ReadmeWord.IsMatch(text.Remove(match.Index, match.Length)))
+                {
+                    link = link with { Readme = true };
+                }
+
                 return true;
             }
         }
@@ -106,9 +121,15 @@ internal sealed record GitHubLink(GitHubLinkKind Kind, string Owner, string Repo
 
         switch (parts.Length)
         {
-            // github.com/owner/repo
+            // github.com/owner/repo（#readme 锚点表示直接看 README）
             case 2:
-                link = new GitHubLink(GitHubLinkKind.Repository, owner, repository);
+                link = new GitHubLink(GitHubLinkKind.Repository, owner, repository,
+                    Readme: uri.Fragment.Equals("#readme", StringComparison.OrdinalIgnoreCase));
+                return true;
+            // github.com/owner/repo/blob/main/README.md：根目录的 README 文件
+            case 5 when parts[2].Equals("blob", StringComparison.OrdinalIgnoreCase)
+                        && parts[4].StartsWith("readme", StringComparison.OrdinalIgnoreCase):
+                link = new GitHubLink(GitHubLinkKind.Repository, owner, repository, Readme: true);
                 return true;
 
             // github.com/owner/repo/issues/123

@@ -7,6 +7,7 @@
 | 链接 | 卡片 |
 | --- | --- |
 | `github.com/owner/repo` | 仓库卡片：简介、贡献者、Issue、Star、Fork、语言占比；回复该卡片 `readme` 渲染完整 README |
+| `github.com/owner/repo readme`、`github.com/owner/repo#readme` | 直接渲染完整 README（根目录的 `blob/<分支>/README.md` 链接也一样）；README 末尾附 Contributors 与 Languages |
 | `github.com/owner/repo/issues/123` | Issue 卡片：标题、状态（Open / Closed / Not planned）、标签、Markdown 正文与前几条评论 |
 | `github.com/owner/repo/pull/123` | PR 卡片：标题、状态（Open / Draft / Merged / Closed）、分支、Markdown 正文与前几条评论、提交 / 文件 / 增删行数 |
 
@@ -29,7 +30,7 @@
 | `enable_issue_card` | 渲染 Issue 卡片 | `true` |
 | `enable_pull_request_card` | 渲染 PR 卡片 | `true` |
 | `comment_count` | Issue / PR 卡片展示的评论条数（0–10） | `3` |
-| `enable_readme_reply` | 仓库卡片显示“回复 readme”提示并响应回复 | `true` |
+| `enable_readme_reply` | 仓库卡片显示“回复 readme”提示并响应回复；链接带 `#readme` 或跟着 `readme` 时直接渲染 README | `true` |
 | `readme_reply_minutes` | 回复 readme 的有效期（分钟） | `10` |
 
 ## 构建
