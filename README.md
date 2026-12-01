@@ -41,3 +41,23 @@ dotnet publish ShiroBot.Plugin.GithubView.csproj -c Release
 ```
 
 部署发布目录中的插件 DLL；Avalonia 渲染需在宿主启用。
+
+
+## 供其他插件调用
+
+GithubView 通过 SDK 插件契约开放两个服务（定义见 `GithubViewApi.cs`）：
+
+| 服务 | 请求 | 返回 | 说明 |
+| --- | --- | --- | --- |
+| `githubview.card.render` | `GithubCardRenderRequest(Url, CommentCount?)` | `GithubCardImage(Kind, Title, PngPath)` | 渲染为 PNG 文件，约 10 分钟后自动清理，由调用方自行发送 |
+| `githubview.card.send` | `GithubCardSendRequest(Url, InstanceId, ChannelId, ChannelType, GuildId?, Text?, CommentCount?)` | `GithubCardSent(MessageId)` | 渲染并直接发到指定会话；仓库卡片同样支持回复 readme |
+
+调用方把本插件的 DLL 放进自己项目的 `contracts/` 目录，构建时会生成契约代码，运行时不依赖本插件：
+
+```csharp
+using ShiroBot.Plugin.GithubView.Contracts;
+
+var sent = await GithubViewApi.Send.TryCallAsync(Context,
+    new GithubCardSendRequest("https://github.com/owner/repo/pull/1", instanceId, groupId, Text: "新 PR"), ct);
+if (sent is null) { /* GithubView 未加载 */ }
+```

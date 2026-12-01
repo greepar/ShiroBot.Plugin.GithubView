@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Avalonia.Controls;
 using ShiroBot.AvaloniaSdk;
+using ShiroBot.Plugin.GithubView.Contracts;
 using ShiroBot.Plugin.Github.Views;
 using ShiroBot.Plugin.GithubView.Service;
 using ShiroBot.Plugin.GithubView.Views;
@@ -14,7 +15,7 @@ namespace ShiroBot.Plugin.GithubView;
 
 [BotPlugin(id: "GithubView",
     Name = "Github 预览插件",
-    Version = "1.2.1",
+    Version = "1.3.0",
     Author = "greepar",
     Category = PluginCategory.Render,
     Description = "识别 GitHub 仓库、Issue 与 Pull Request 链接并渲染信息卡片，回复仓库卡片可查看完整 README。",
@@ -41,6 +42,8 @@ public sealed class GithubViewPlugin : PluginBase<GithubViewConfig>
     protected override Task LoadAsync()
     {
         _github.Token = Settings.Token;
+        GithubViewApi.Render.Provide(Context, HandleRenderServiceAsync);
+        GithubViewApi.Send.Provide(Context, HandleSendServiceAsync);
         BotLog.Info("Github 插件已加载，发送 GitHub 仓库 / Issue / PR 链接即可生成卡片。");
         return Task.CompletedTask;
     }
@@ -97,33 +100,102 @@ public sealed class GithubViewPlugin : PluginBase<GithubViewConfig>
 
         await RunReportingErrorsAsync(message, link.ToString(), async ct =>
         {
-            if (link.Kind == GitHubLinkKind.Repository)
-            {
-                await SendRepositoryCardAsync(message, link, ct);
-                return;
-            }
-
-            var commentCount = Math.Clamp(Settings.CommentCount, 0, 10);
-            var vm = await _github.GetIssueCardAsync(link, commentCount, ct).ConfigureAwait(false);
-            await SendPngAsync(message, await RenderAsync<IssueCard>(vm));
+            var card = await RenderCardAsync(link, Settings.CommentCount, ct);
+            AttachReadme(await SendPngAsync(message, card.Png), card);
         });
     }
 
-    private async Task SendRepositoryCardAsync(MessageEvent message, GitHubLink link, CancellationToken ct)
+    /// <summary>仓库卡片附带的 README 信息，发出后用于订阅 “回复 readme”。</summary>
+    private sealed record ReadmeAttachment(
+        string Owner,
+        string Repository,
+        GitHubClient.ReadmeSource Readme,
+        byte[]? OwnerAvatar);
+
+    private sealed record RenderedCard(byte[] Png, string Kind, string Title, ReadmeAttachment? Readme);
+
+    private async Task<RenderedCard> RenderCardAsync(GitHubLink link, int commentCount, CancellationToken ct)
     {
-        var readmeTask = Settings.EnableReadmeReply
-            ? _github.GetReadmeOrDefaultAsync(link.Owner, link.Repository, ct)
-            : Task.FromResult<GitHubClient.ReadmeSource?>(null);
-
-        var vm = await _github.GetRepositoryCardAsync(link.Owner, link.Repository, ct).ConfigureAwait(false);
-        var readme = await readmeTask.ConfigureAwait(false);
-        vm.ReadmeHint = readme is null ? null : ReadmeHintText;
-
-        var sent = await SendPngAsync(message, await RenderAsync<DescriptionCard>(vm));
-        if (readme is not null && sent.IsSuccess && sent.Reference is { } reference)
+        if (link.Kind == GitHubLinkKind.Repository)
         {
-            SubscribeReadmeReply(reference, vm.Owner, vm.Repository, readme, vm.AvatarBytes);
+            var readmeTask = Settings.EnableReadmeReply
+                ? _github.GetReadmeOrDefaultAsync(link.Owner, link.Repository, ct)
+                : Task.FromResult<GitHubClient.ReadmeSource?>(null);
+
+            var repo = await _github.GetRepositoryCardAsync(link.Owner, link.Repository, ct).ConfigureAwait(false);
+            var readme = await readmeTask.ConfigureAwait(false);
+            repo.ReadmeHint = readme is null ? null : ReadmeHintText;
+
+            var attachment = readme is null
+                ? null
+                : new ReadmeAttachment(repo.Owner, repo.Repository, readme, repo.AvatarBytes);
+            return new RenderedCard(await RenderAsync<DescriptionCard>(repo), "repository",
+                $"{repo.Owner}/{repo.Repository}", attachment);
         }
+
+        var vm = await _github.GetIssueCardAsync(link, Math.Clamp(commentCount, 0, 10), ct).ConfigureAwait(false);
+        var kind = link.Kind == GitHubLinkKind.PullRequest ? "pull_request" : "issue";
+        return new RenderedCard(await RenderAsync<IssueCard>(vm), kind, vm.Title, null);
+    }
+
+    private void AttachReadme(SentMessage sent, RenderedCard card)
+    {
+        if (card.Readme is { } readme && sent.IsSuccess && sent.Reference is { } reference)
+        {
+            SubscribeReadmeReply(reference, readme.Owner, readme.Repository, readme.Readme, readme.OwnerAvatar);
+        }
+    }
+
+    private async Task<RenderedCard> RenderForServiceAsync(string url, int? commentCount, CancellationToken ct)
+    {
+        if (Context.Render is null)
+        {
+            throw new InvalidOperationException("宿主未启用 Avalonia 渲染（EnableAvalonia=false），无法渲染图片。");
+        }
+
+        if (!GitHubLink.TryFind(url, out var link))
+        {
+            throw new ArgumentException($"不是可识别的 GitHub 仓库 / Issue / PR 链接：{url}");
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        var card = await RenderCardAsync(link, commentCount ?? Settings.CommentCount, timeout.Token);
+        BotLog.Success($"GitHub 卡片渲染完成（服务调用）: {link}");
+        return card;
+    }
+
+    private async Task<GithubCardImage> HandleRenderServiceAsync(GithubCardRenderRequest request, CancellationToken ct)
+    {
+        var card = await RenderForServiceAsync(request.Url, request.CommentCount, ct);
+        var directory = Context.CreateTempDirectory(TimeSpan.FromMinutes(10));
+        var path = Path.Combine(directory.Path, $"github-{card.Kind}-{Guid.NewGuid():N}.png");
+        await File.WriteAllBytesAsync(path, card.Png, ct);
+        return new GithubCardImage(card.Kind, card.Title, path);
+    }
+
+    private async Task<GithubCardSent> HandleSendServiceAsync(GithubCardSendRequest request, CancellationToken ct)
+    {
+        var card = await RenderForServiceAsync(request.Url, request.CommentCount, ct);
+        var channel = new Channel(request.ChannelId, (ChannelType)request.ChannelType) { GuildId = request.GuildId };
+
+        List<MessageSegment> segments = [];
+        if (!string.IsNullOrWhiteSpace(request.Text))
+        {
+            segments.Add(new TextSegment(request.Text));
+        }
+
+        segments.Add(new ImageSegment("base64://" + Convert.ToBase64String(card.Png)));
+
+        var sent = await Context.Message.SendMessageAsync(
+            new ChannelReference(request.InstanceId, channel), segments, ct);
+        if (!sent.IsSuccess)
+        {
+            throw new InvalidOperationException(sent.ErrorMessage ?? "发送卡片失败。");
+        }
+
+        AttachReadme(sent, card);
+        return new GithubCardSent(sent.MessageId);
     }
 
     /// <summary>仓库卡片发出后，在一段时间内监听对它的回复，收到 “readme” 时渲染完整 README。</summary>
