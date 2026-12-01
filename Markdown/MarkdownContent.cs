@@ -22,6 +22,12 @@ public sealed class MarkdownContent
     /// <summary>已下载的图片，键为 <see cref="MarkdownSupport.ResolveUrl"/> 解析后的地址。</summary>
     public IReadOnlyDictionary<string, byte[]> Images { get; init; } = new Dictionary<string, byte[]>();
 
+    /// <summary>
+    /// 图片的像素密度（每个显示单位几个像素），没有记录的为 1。由 SVG 渲染出的图片是 2 倍像素，
+    /// 显示尺寸仍按 SVG 原本的尺寸计算。
+    /// </summary>
+    public IReadOnlyDictionary<string, double> ImageDensity { get; init; } = new Dictionary<string, double>();
+
     /// <summary>紧凑模式：Issue / 评论使用，字号更小，软换行按 GitHub 评论规则视为换行。</summary>
     public bool Compact { get; init; }
 

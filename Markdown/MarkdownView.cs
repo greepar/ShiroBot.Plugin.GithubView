@@ -106,6 +106,8 @@ internal sealed partial class MarkdownRenderer(MarkdownContent content, Control 
     private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Menlo, SF Mono, DejaVu Sans Mono, monospace");
 
     private readonly Dictionary<string, Bitmap?> _bitmaps = new();
+    /// <summary>高密度图片的像素密度（每个显示单位几个像素）。</summary>
+    private readonly Dictionary<Bitmap, double> _densities = new();
     private int _listDepth;
 
     /// <summary>
@@ -843,6 +845,10 @@ internal sealed partial class MarkdownRenderer(MarkdownContent content, Control 
             try
             {
                 bitmap = new Bitmap(new MemoryStream(bytes));
+                if (content.ImageDensity.TryGetValue(url, out var density) && density > 1)
+                {
+                    _densities[bitmap] = density;
+                }
             }
             catch
             {
@@ -857,7 +863,11 @@ internal sealed partial class MarkdownRenderer(MarkdownContent content, Control 
     /// <summary>按 HTML width/height 属性或图片原始尺寸计算显示尺寸。</summary>
     internal Size? GetImageSize(Bitmap bitmap, string? widthAttribute, string? heightAttribute)
     {
-        var natural = bitmap.Size;
+        // 高密度图片（SVG 按 2 倍像素渲染）按原本尺寸显示；Image 控件等比缩放，卡片按 192 DPI 渲染时用满全部像素。
+        // 不用带 DPI 的位图：Avalonia 绘制时按显示尺寸截取源像素，只会画出左上角一块。
+        var natural = _densities.TryGetValue(bitmap, out var density)
+            ? new Size(bitmap.Size.Width / density, bitmap.Size.Height / density)
+            : bitmap.Size;
         if (natural.Width <= 0 || natural.Height <= 0)
         {
             return null;

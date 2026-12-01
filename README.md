@@ -10,7 +10,7 @@
 | `github.com/owner/repo/issues/123` | Issue 卡片：标题、状态（Open / Closed / Not planned）、标签、Markdown 正文与前几条评论 |
 | `github.com/owner/repo/pull/123` | PR 卡片：标题、状态（Open / Draft / Merged / Closed）、分支、Markdown 正文与前几条评论、提交 / 文件 / 增删行数 |
 
-正文、评论与 README 按 GitHub 样式渲染 Markdown：标题、列表、任务列表、引用、提示块（`> [!NOTE]`）、代码块、表格、图片与常见 HTML（居中 logo、徽章行）。shields.io 徽章自动转为 PNG，其他 SVG 图片会被跳过。
+正文、评论与 README 按 GitHub 样式渲染 Markdown：标题、列表、任务列表、引用、提示块（`> [!NOTE]`）、代码块、表格、图片与常见 HTML（居中 logo、徽章行）。shields.io 徽章自动转为 PNG；其他 SVG 图片（socialify 横幅、贡献者头像墙等）在插件内渲染成图片，不加载 SVG 引用的外部资源。
 
 卡片按 GitHub Primer 配色提供浅色 / 深色两套主题。
 

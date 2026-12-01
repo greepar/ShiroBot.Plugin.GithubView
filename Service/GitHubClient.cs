@@ -268,13 +268,7 @@ internal sealed class GitHubClient
             Association = isBot ? "bot" : FormatAssociation(GetString(element, "author_association"),
                 string.Equals(login, issueAuthor, StringComparison.OrdinalIgnoreCase)),
             AvatarBytes = await avatarTask.ConfigureAwait(false),
-            Content = new MarkdownContent
-            {
-                Markdown = markdown,
-                Truncated = truncated,
-                Compact = true,
-                Images = await imagesTask.ConfigureAwait(false)
-            }
+            Content = await CreateContentAsync(imagesTask, markdown, truncated).ConfigureAwait(false)
         };
     }
 
@@ -365,7 +359,8 @@ internal sealed class GitHubClient
                 Truncated = truncated,
                 BaseUrl = readme.BaseUrl,
                 RootUrl = readme.RootUrl,
-                Images = images
+                Images = images.Bytes,
+                ImageDensity = images.Density
             }
         };
     }
@@ -377,14 +372,34 @@ internal sealed class GitHubClient
     private const long MaxImageBytes = 8 * 1024 * 1024;
     private static readonly SemaphoreSlim ImageGate = new(8);
 
-    /// <summary>并行下载 Markdown 中的图片，跳过 SVG、过大或下载失败的图片。</summary>
-    private static async Task<IReadOnlyDictionary<string, byte[]>> DownloadImagesAsync(
+    /// <summary>评论正文：紧凑模式，图片在后台下载完成后一起放进去。</summary>
+    private static async Task<MarkdownContent> CreateContentAsync(Task<DownloadedImages> imagesTask, string markdown, bool truncated)
+    {
+        var images = await imagesTask.ConfigureAwait(false);
+        return new MarkdownContent
+        {
+            Markdown = markdown,
+            Truncated = truncated,
+            Compact = true,
+            Images = images.Bytes,
+            ImageDensity = images.Density
+        };
+    }
+
+    /// <summary>下载好的图片和它们的像素密度（SVG 按 2 倍渲染；没有记录的为 1）。</summary>
+    private sealed record DownloadedImages(IReadOnlyDictionary<string, byte[]> Bytes, IReadOnlyDictionary<string, double> Density)
+    {
+        public static DownloadedImages Empty { get; } = new(new Dictionary<string, byte[]>(), new Dictionary<string, double>());
+    }
+
+    /// <summary>并行下载 Markdown 中的图片；SVG 在这里渲染成 PNG，跳过过大、无法解析或下载失败的图片。</summary>
+    private static async Task<DownloadedImages> DownloadImagesAsync(
         IReadOnlyList<string> urls,
         CancellationToken ct)
     {
         if (urls.Count == 0)
         {
-            return new Dictionary<string, byte[]>();
+            return DownloadedImages.Empty;
         }
 
         var results = await Task.WhenAll(urls.Select(async url =>
@@ -392,23 +407,36 @@ internal sealed class GitHubClient
             await ImageGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                using var response = await ImageHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct)
-                    .ConfigureAwait(false);
+                // 图片地址来自 Markdown，不可信：只访问公网地址，重定向逐跳检查（见 PublicHttp）。
+                using var response = await PublicHttp.GetAsync(ImageHttp, url, ct).ConfigureAwait(false);
                 var mediaType = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
-                if (!response.IsSuccessStatusCode
-                    || mediaType.Contains("svg", StringComparison.OrdinalIgnoreCase)
-                    || mediaType.StartsWith("text/", StringComparison.OrdinalIgnoreCase)
-                    || response.Content.Headers.ContentLength > MaxImageBytes)
+                // SVG 和文本类型（有的服务器把 SVG 标成 text/plain、text/xml）按 SVG 的大小上限下载，内容确实是 SVG 才渲染。
+                var maybeSvg = mediaType.Contains("svg", StringComparison.OrdinalIgnoreCase)
+                               || mediaType.StartsWith("text/", StringComparison.OrdinalIgnoreCase);
+                var limit = maybeSvg ? SvgRasterizer.MaxSvgBytes : MaxImageBytes;
+                if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > limit)
                 {
-                    return (url, bytes: (byte[]?)null);
+                    return (url, bytes: (byte[]?)null, density: 1d);
                 }
 
                 var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-                return (url, bytes: bytes.Length is > 0 and <= (int)MaxImageBytes && !LooksLikeSvg(bytes) ? bytes : null);
+                if (bytes.Length is 0 || bytes.Length > limit)
+                {
+                    return (url, bytes: null, density: 1d);
+                }
+
+                if (SvgRasterizer.LooksLikeSvg(bytes))
+                {
+                    return SvgRasterizer.ToPng(bytes) is { } raster
+                        ? (url, bytes: raster.Png, density: raster.Density)
+                        : (url, bytes: null, density: 1d);
+                }
+
+                return (url, bytes: maybeSvg ? null : bytes, density: 1d);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                return (url, bytes: null);
+                return (url, bytes: null, density: 1d);
             }
             finally
             {
@@ -416,14 +444,10 @@ internal sealed class GitHubClient
             }
         })).ConfigureAwait(false);
 
-        return results.Where(r => r.bytes is not null).ToDictionary(r => r.url, r => r.bytes!);
-    }
-
-    private static bool LooksLikeSvg(byte[] bytes)
-    {
-        var head = System.Text.Encoding.UTF8.GetString(bytes, 0, Math.Min(bytes.Length, 256)).TrimStart('\uFEFF', ' ', '\n', '\r', '\t');
-        return head.StartsWith("<svg", StringComparison.OrdinalIgnoreCase)
-               || head.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase);
+        var loaded = results.Where(r => r.bytes is not null).ToList();
+        return new DownloadedImages(
+            loaded.ToDictionary(r => r.url, r => r.bytes!),
+            loaded.Where(r => r.density != 1).ToDictionary(r => r.url, r => r.density));
     }
 
     #endregion
@@ -570,7 +594,14 @@ internal sealed class GitHubClient
 
         try
         {
-            return await ImageHttp.GetByteArrayAsync(uri, ct).ConfigureAwait(false);
+            using var response = await PublicHttp.GetAsync(ImageHttp, uri.AbsoluteUri, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxImageBytes)
+            {
+                return null;
+            }
+
+            var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            return bytes.Length is > 0 and <= (int)MaxImageBytes ? bytes : null;
         }
         catch
         {
@@ -604,7 +635,7 @@ internal sealed class GitHubClient
 
     private static HttpClient CreateImageHttpClient()
     {
-        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        var http = PublicHttp.CreateClient(TimeSpan.FromSeconds(15));
         http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue(UserAgent, "1.2"));
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("image/*"));
         return http;
