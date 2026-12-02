@@ -85,7 +85,6 @@
                            FontSize="28"
                            FontWeight="Bold"
                            Foreground="{DynamicResource Gh.Fg}"
-                           LineHeight="37"
                            TextWrapping="Wrap"
                            TextTrimming="CharacterEllipsis"
                            MaxLines="3"/>

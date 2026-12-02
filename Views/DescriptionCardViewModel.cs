@@ -22,6 +22,10 @@ public sealed class DescriptionCardViewModel
     public string Stars { get; init; } = "0";
     public string Forks { get; init; } = "0";
     public string PrimaryLanguage { get; init; } = "C#";
+
+    /// <summary>许可证简称（MIT、Apache-2.0……）；为空时不显示。</summary>
+    public string License { get; init; } = "MIT";
+    public bool HasLicense => !string.IsNullOrEmpty(License);
     public byte[]? AvatarBytes { get; init; } = LoadDefaultAvatarBytes();
 
     public GridLength Language1Width { get; init; } = new(308801, GridUnitType.Star);

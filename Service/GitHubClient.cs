@@ -51,6 +51,7 @@ internal sealed class GitHubClient
             Stars = FormatCount(GetInt(root, "stargazers_count")),
             Forks = FormatCount(GetInt(root, "forks_count")),
             PrimaryLanguage = languages.PrimaryLanguage,
+            License = GetLicense(root),
             AvatarBytes = avatarBytes ?? (string.Equals(owner, "ShirokaProject", StringComparison.OrdinalIgnoreCase)
                                           && string.Equals(repository, "ShiroBot", StringComparison.OrdinalIgnoreCase)
                 ? DescriptionCardViewModel.LoadDefaultAvatarBytes()
@@ -336,6 +337,18 @@ internal sealed class GitHubClient
     }
 
     /// <summary>
+    /// <summary>许可证简称（SPDX，如 MIT、Apache-2.0）；GitHub 识别不出具体协议时为 "Other"，没有许可证时为空。</summary>
+    private static string GetLicense(JsonElement root)
+    {
+        var spdx = GetString(root, "license", "spdx_id");
+        if (!string.IsNullOrWhiteSpace(spdx) && !string.Equals(spdx, "NOASSERTION", StringComparison.OrdinalIgnoreCase))
+        {
+            return spdx;
+        }
+
+        return root.TryGetProperty("license", out var license) && license.ValueKind == JsonValueKind.Object ? "Other" : string.Empty;
+    }
+
     /// README 卡片底部的 Contributors / Languages：贡献者总数、前几位贡献者（带头像）和语言占比。
     /// 三个请求并行；任何一项失败都只是不显示那一项。
     /// </summary>
@@ -348,12 +361,13 @@ internal sealed class GitHubClient
         return new RepositoryInsights
         {
             ContributorCount = count > 0 ? FormatCount(count) : string.Empty,
+            ContributorTotal = Math.Max(count, 0),
             Contributors = await topTask.ConfigureAwait(false),
             Languages = await languagesTask.ConfigureAwait(false)
         };
     }
 
-    private const int TopContributorCount = 6;
+    private const int TopContributorCount = 24;
 
     /// <summary>贡献最多的前几位（不含匿名贡献者），带头像；失败或仓库过大时返回空列表。</summary>
     private async Task<IReadOnlyList<ContributorItem>> GetTopContributorsOrDefaultAsync(string owner, string repository, CancellationToken ct)

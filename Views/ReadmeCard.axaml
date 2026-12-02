@@ -86,9 +86,54 @@
             <StackPanel IsVisible="{Binding Insights.IsNotEmpty}" Margin="40,0,40,34" Spacing="22">
                 <Border Height="1" Background="{DynamicResource Gh.Divider}"/>
                 <Grid ColumnDefinitions="*,48,*">
-                    <StackPanel Grid.Column="0" Grid.ColumnSpan="{Binding Insights.ContributorsColumnSpan}"
+                    <!-- 左栏：Languages。图例是固定行高的网格，右栏据此算出高度 -->
+                    <StackPanel Grid.Column="0" Grid.ColumnSpan="{Binding Insights.LanguagesColumnSpan}"
+                                IsVisible="{Binding Insights.HasLanguages}" Spacing="14">
+                        <TextBlock Text="Languages" FontSize="19" FontWeight="SemiBold" Height="26"
+                                   Foreground="{DynamicResource Gh.Fg}"/>
+                        <StackPanel Spacing="14">
+                            <Border Height="8" CornerRadius="4" ClipToBounds="True" Background="{DynamicResource Gh.Divider}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="{Binding Insights.BarSegments[0].Width}"/>
+                                        <ColumnDefinition Width="{Binding Insights.BarSegments[1].Width}"/>
+                                        <ColumnDefinition Width="{Binding Insights.BarSegments[2].Width}"/>
+                                        <ColumnDefinition Width="{Binding Insights.BarSegments[3].Width}"/>
+                                        <ColumnDefinition Width="{Binding Insights.BarSegments[4].Width}"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Rectangle Grid.Column="0" Fill="{Binding Insights.BarSegments[0].Brush}"/>
+                                    <Rectangle Grid.Column="1" Fill="{Binding Insights.BarSegments[1].Brush}"/>
+                                    <Rectangle Grid.Column="2" Fill="{Binding Insights.BarSegments[2].Brush}"/>
+                                    <Rectangle Grid.Column="3" Fill="{Binding Insights.BarSegments[3].Brush}"/>
+                                    <Rectangle Grid.Column="4" Fill="{Binding Insights.BarSegments[4].Brush}"/>
+                                </Grid>
+                            </Border>
+                            <ItemsControl ItemsSource="{Binding Insights.Languages}" Height="{Binding Insights.LegendHeight}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="{Binding $parent[ItemsControl].((views:RepositoryInsights)DataContext).LegendColumns, FallbackValue=2}"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="views:LanguageLegendItem">
+                                        <StackPanel Orientation="Horizontal" Spacing="6" Height="30" Margin="0,0,12,0">
+                                            <Ellipse Width="10" Height="10" Fill="{Binding Brush}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" MaxWidth="200"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Foreground="{DynamicResource Gh.Fg}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Percent}" FontSize="15"
+                                                       Foreground="{DynamicResource Gh.FgMuted}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- 右栏：Contributors，高度与左栏对齐 -->
+                    <StackPanel Grid.Column="{Binding Insights.ContributorsColumn}" Grid.ColumnSpan="{Binding Insights.ContributorsColumnSpan}"
                                 IsVisible="{Binding Insights.HasContributors}" Spacing="14">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
+                        <StackPanel Orientation="Horizontal" Spacing="8" Height="26">
                             <TextBlock Text="Contributors" FontSize="19" FontWeight="SemiBold"
                                        Foreground="{DynamicResource Gh.Fg}" VerticalAlignment="Center"/>
                             <Border IsVisible="{Binding Insights.HasContributorCount}"
@@ -98,70 +143,69 @@
                                            Foreground="{DynamicResource Gh.Fg}" HorizontalAlignment="Center"/>
                             </Border>
                         </StackPanel>
-                        <ItemsControl ItemsSource="{Binding Insights.Contributors}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <StackPanel Spacing="10"/>
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="views:ContributorItem">
-                                    <StackPanel Orientation="Horizontal" Spacing="10">
-                                        <Border Width="32" Height="32" CornerRadius="16" ClipToBounds="True">
-                                            <Grid>
-                                                <Image Source="{Binding Avatar}" IsVisible="{Binding HasAvatar}" Stretch="UniformToFill"/>
-                                                <Border Background="{DynamicResource Gh.Placeholder}" IsVisible="{Binding HasNoAvatar}"/>
-                                                <TextBlock Text="{Binding Initial}" IsVisible="{Binding HasNoAvatar}"
-                                                           FontSize="15" FontWeight="Bold" Foreground="#FFFFFF"
-                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                            </Grid>
-                                        </Border>
-                                        <TextBlock Text="{Binding Login}" FontSize="16" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource Gh.Fg}" VerticalAlignment="Center"
-                                                   MaxWidth="300" TextTrimming="CharacterEllipsis"/>
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-
-                    <StackPanel Grid.Column="{Binding Insights.LanguagesColumn}" Grid.ColumnSpan="{Binding Insights.LanguagesColumnSpan}"
-                                IsVisible="{Binding Insights.HasLanguages}" Spacing="14">
-                        <TextBlock Text="Languages" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource Gh.Fg}"/>
-                        <Border Height="8" CornerRadius="4" ClipToBounds="True" Background="{DynamicResource Gh.Divider}">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="{Binding Insights.BarSegments[0].Width}"/>
-                                    <ColumnDefinition Width="{Binding Insights.BarSegments[1].Width}"/>
-                                    <ColumnDefinition Width="{Binding Insights.BarSegments[2].Width}"/>
-                                    <ColumnDefinition Width="{Binding Insights.BarSegments[3].Width}"/>
-                                    <ColumnDefinition Width="{Binding Insights.BarSegments[4].Width}"/>
-                                </Grid.ColumnDefinitions>
-                                    <Rectangle Grid.Column="0" Fill="{Binding Insights.BarSegments[0].Brush}"/>
-                                    <Rectangle Grid.Column="1" Fill="{Binding Insights.BarSegments[1].Brush}"/>
-                                    <Rectangle Grid.Column="2" Fill="{Binding Insights.BarSegments[2].Brush}"/>
-                                    <Rectangle Grid.Column="3" Fill="{Binding Insights.BarSegments[3].Brush}"/>
-                                    <Rectangle Grid.Column="4" Fill="{Binding Insights.BarSegments[4].Brush}"/>
-                            </Grid>
-                        </Border>
-                        <ItemsControl ItemsSource="{Binding Insights.Languages}" Margin="0,-2,0,0">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel/>
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="views:LanguageLegendItem">
-                                    <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,18,8">
-                                        <Ellipse Width="10" Height="10" Fill="{Binding Brush}" VerticalAlignment="Center"/>
-                                        <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource Gh.Fg}" VerticalAlignment="Center"/>
-                                        <TextBlock Text="{Binding Percent}" FontSize="15"
-                                                   Foreground="{DynamicResource Gh.FgMuted}" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                        <Panel Height="{Binding Insights.ContributorsHeight}">
+                            <ItemsControl ItemsSource="{Binding Insights.ContributorRows}"
+                                          VerticalAlignment="{Binding Insights.ContributorsVerticalAlignment}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Spacing="{Binding $parent[ItemsControl].((views:RepositoryInsights)DataContext).ContributorsSpacing, FallbackValue=8}"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="views:ContributorRow">
+                                        <Panel Height="28">
+                                            <!-- 一人一行：头像 + 用户名 -->
+                                            <Panel IsVisible="{Binding IsNamed}">
+                                            <StackPanel DataContext="{Binding Person}"
+                                                        Orientation="Horizontal" Spacing="10" x:DataType="views:ContributorItem">
+                                                <Border Width="28" Height="28" CornerRadius="14" ClipToBounds="True">
+                                                    <Grid>
+                                                        <Image Source="{Binding Avatar}" IsVisible="{Binding HasAvatar}" Stretch="UniformToFill"/>
+                                                        <Border Background="{DynamicResource Gh.Placeholder}" IsVisible="{Binding HasNoAvatar}"/>
+                                                        <TextBlock Text="{Binding Initial}" IsVisible="{Binding HasNoAvatar}"
+                                                                   FontSize="13" FontWeight="Bold" Foreground="#FFFFFF"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </Border>
+                                                <TextBlock Text="{Binding Login}" FontSize="16" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource Gh.Fg}" VerticalAlignment="Center"
+                                                           MaxWidth="300" TextTrimming="CharacterEllipsis"/>
+                                            </StackPanel>
+                                            </Panel>
+                                            <!-- 放不下时：一排头像 + N -->
+                                            <StackPanel IsVisible="{Binding IsFaces}" Orientation="Horizontal" Spacing="6">
+                                                <ItemsControl ItemsSource="{Binding Faces}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <StackPanel Orientation="Horizontal" Spacing="6"/>
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="views:ContributorItem">
+                                                <Border Width="28" Height="28" CornerRadius="14" ClipToBounds="True">
+                                                    <Grid>
+                                                        <Image Source="{Binding Avatar}" IsVisible="{Binding HasAvatar}" Stretch="UniformToFill"/>
+                                                        <Border Background="{DynamicResource Gh.Placeholder}" IsVisible="{Binding HasNoAvatar}"/>
+                                                        <TextBlock Text="{Binding Initial}" IsVisible="{Binding HasNoAvatar}"
+                                                                   FontSize="13" FontWeight="Bold" Foreground="#FFFFFF"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                                <Border IsVisible="{Binding HasMore}" Height="28" MinWidth="40" Padding="9,0"
+                                                        CornerRadius="14" Background="{DynamicResource Gh.HintBackground}">
+                                                    <TextBlock Text="{Binding More}" FontSize="13" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource Gh.FgMuted}"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                            </StackPanel>
+                                        </Panel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Panel>
                     </StackPanel>
                 </Grid>
             </StackPanel>
